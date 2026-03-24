@@ -165,13 +165,17 @@ runs:
 
         echo "Running: oxvault ${ARGS[*]}"
 
+        EXIT_CODE=0
         if [ "${FORMAT}" = "sarif" ]; then
           SARIF_FILE="${RUNNER_TEMP}/oxvault-results.sarif"
           echo "sarif-file=${SARIF_FILE}" >> "$GITHUB_OUTPUT"
-          oxvault "${ARGS[@]}" > "${SARIF_FILE}"
+          oxvault "${ARGS[@]}" > "${SARIF_FILE}" || EXIT_CODE=$?
         else
-          oxvault "${ARGS[@]}"
+          oxvault "${ARGS[@]}" || EXIT_CODE=$?
         fi
+
+        echo "scan-exit-code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+        exit "${EXIT_CODE}"
 
     - name: Upload SARIF to GitHub Security tab
       if: >-
