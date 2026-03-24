@@ -1,0 +1,185 @@
+name: Oxvault MCP Security Scanner
+description: Scan MCP server configurations and source code for security vulnerabilities using oxvault.
+
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  target:
+    description: Path to the MCP server or directory to scan.
+    required: true
+
+  fail-on:
+    description: Minimum severity level that causes a non-zero exit code. One of critical, high, warning, info.
+    required: false
+    default: critical
+
+  format:
+    description: Output format. One of terminal, sarif, json.
+    required: false
+    default: sarif
+
+  upload-sarif:
+    description: Upload SARIF results to the GitHub Security tab. Requires security-events write permission.
+    required: false
+    default: 'true'
+
+  skip-manifest:
+    description: Skip manifest/dependency scanning.
+    required: false
+    default: 'false'
+
+  skip-sast:
+    description: Skip static analysis (SAST) scanning.
+    required: false
+    default: 'false'
+
+  skip-egress:
+    description: Skip egress/network reachability checks.
+    required: false
+    default: 'false'
+
+  version:
+    description: Version of oxvault to install, e.g. "0.1.0". Use "latest" to always pull the newest release.
+    required: false
+    default: latest
+
+outputs:
+  sarif-file:
+    description: Path to the generated SARIF file (only set when format is sarif).
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve oxvault version
+      id: resolve-version
+      shell: bash
+      run: |
+        if [ "${{ inputs.version }}" = "latest" ]; then
+          VERSION=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/oxvault/scanner/releases/latest \
+            | grep '"tag_name"' \
+            | sed -E 's/.*"tag_name": *"v([^"]+)".*/\1/')
+        else
+          VERSION="${{ inputs.version }}"
+        fi
+
+        if [ -z "$VERSION" ]; then
+          echo "::error::Could not resolve oxvault version. Check that https://github.com/oxvault/scanner has releases."
+          exit 1
+        fi
+
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        echo "Resolved oxvault version: ${VERSION}"
+
+    - name: Detect OS and architecture
+      id: platform
+      shell: bash
+      run: |
+        OS=$(uname -s)
+        ARCH=$(uname -m)
+
+        case "${OS}" in
+          Linux)  OS_NAME="linux" ;;
+          Darwin) OS_NAME="darwin" ;;
+          MINGW*|MSYS*|CYGWIN*|Windows_NT) OS_NAME="windows" ;;
+          *)
+            echo "::error::Unsupported operating system: ${OS}"
+            exit 1
+            ;;
+        esac
+
+        case "${ARCH}" in
+          x86_64)  ARCH_NAME="amd64" ;;
+          aarch64|arm64) ARCH_NAME="arm64" ;;
+          *)
+            echo "::error::Unsupported architecture: ${ARCH}"
+            exit 1
+            ;;
+        esac
+
+        echo "os=${OS_NAME}" >> "$GITHUB_OUTPUT"
+        echo "arch=${ARCH_NAME}" >> "$GITHUB_OUTPUT"
+        echo "Runner platform: ${OS_NAME}/${ARCH_NAME}"
+
+    - name: Download and install oxvault
+      id: install
+      shell: bash
+      env:
+        VERSION: ${{ steps.resolve-version.outputs.version }}
+        OS_NAME: ${{ steps.platform.outputs.os }}
+        ARCH_NAME: ${{ steps.platform.outputs.arch }}
+      run: |
+        ARCHIVE="scanner_${VERSION}_${OS_NAME}_${ARCH_NAME}.tar.gz"
+        URL="https://github.com/oxvault/scanner/releases/download/v${VERSION}/${ARCHIVE}"
+
+        echo "Downloading: ${URL}"
+
+        INSTALL_DIR="${RUNNER_TEMP}/oxvault"
+        mkdir -p "${INSTALL_DIR}"
+
+        curl -fsSL --retry 3 "${URL}" -o "${INSTALL_DIR}/${ARCHIVE}"
+        tar -xzf "${INSTALL_DIR}/${ARCHIVE}" -C "${INSTALL_DIR}"
+        rm "${INSTALL_DIR}/${ARCHIVE}"
+
+        # Make binary executable (no-op on Windows but harmless)
+        chmod +x "${INSTALL_DIR}/oxvault" 2>/dev/null || true
+
+        echo "${INSTALL_DIR}" >> "$GITHUB_PATH"
+        echo "install-dir=${INSTALL_DIR}" >> "$GITHUB_OUTPUT"
+        echo "oxvault installed to ${INSTALL_DIR}"
+
+    - name: Verify installation
+      shell: bash
+      run: oxvault --version
+
+    - name: Run oxvault scan
+      id: scan
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        FORMAT: ${{ inputs.format }}
+        TARGET: ${{ inputs.target }}
+        SKIP_MANIFEST: ${{ inputs.skip-manifest }}
+        SKIP_SAST: ${{ inputs.skip-sast }}
+        SKIP_EGRESS: ${{ inputs.skip-egress }}
+      run: |
+        ARGS=()
+        ARGS+=("scan" "${TARGET}")
+        ARGS+=("--format=${FORMAT}")
+        ARGS+=("--fail-on=${FAIL_ON}")
+
+        if [ "${SKIP_MANIFEST}" = "true" ]; then
+          ARGS+=("--skip-manifest")
+        fi
+        if [ "${SKIP_SAST}" = "true" ]; then
+          ARGS+=("--skip-sast")
+        fi
+        if [ "${SKIP_EGRESS}" = "true" ]; then
+          ARGS+=("--skip-egress")
+        fi
+
+        echo "Running: oxvault ${ARGS[*]}"
+
+        if [ "${FORMAT}" = "sarif" ]; then
+          SARIF_FILE="${RUNNER_TEMP}/oxvault-results.sarif"
+          echo "sarif-file=${SARIF_FILE}" >> "$GITHUB_OUTPUT"
+          oxvault "${ARGS[@]}" > "${SARIF_FILE}"
+        else
+          oxvault "${ARGS[@]}"
+        fi
+
+    - name: Upload SARIF to GitHub Security tab
+      if: >-
+        always() &&
+        inputs.upload-sarif == 'true' &&
+        inputs.format == 'sarif' &&
+        steps.scan.outputs.sarif-file != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: oxvault
