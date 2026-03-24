@@ -175,11 +175,9 @@ runs:
         fi
 
         echo "scan-exit-code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
-        exit "${EXIT_CODE}"
 
     - name: Upload SARIF to GitHub Security tab
       if: >-
-        always() &&
         inputs.upload-sarif == 'true' &&
         inputs.format == 'sarif' &&
         steps.scan.outputs.sarif-file != ''
@@ -187,3 +185,10 @@ runs:
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}
         category: oxvault
+
+    - name: Fail if findings exceeded threshold
+      if: steps.scan.outputs.scan-exit-code != '0'
+      shell: bash
+      run: |
+        echo "::error::Oxvault found findings that meet or exceed the --fail-on threshold."
+        exit ${{ steps.scan.outputs.scan-exit-code }}
