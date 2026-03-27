@@ -59,7 +59,7 @@ runs:
       env:
         OXVAULT_VERSION: ${{ inputs.version == 'latest' && '' || inputs.version }}
       run: |
-        curl -fsSL https://raw.githubusercontent.com/oxvault/scanner/main/scripts/install.sh | sh
+        curl -fsSL https://oxvault.dev/install.sh | sh
 
     - name: Verify installation
       shell: bash
