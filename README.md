@@ -1,6 +1,6 @@
 # oxvault/scan-action
 
-A GitHub Action that runs the [Oxvault MCP Security Scanner](https://github.com/oxvault/scanner) against your MCP server code and configurations. It downloads the pre-built `oxvault` binary directly from GitHub Releases — no Go toolchain required on the runner — executes `oxvault scan` with your chosen options, and optionally uploads SARIF results to the GitHub Security tab so findings appear as code scanning alerts on your repository.
+A GitHub Action that runs the [OxVault scanner](https://github.com/oxvault/scanner) against your MCP server code, configurations, and ML models. It installs `oxvault` via the official install script (`oxvault.dev/install.sh`) — no Go toolchain required on the runner — executes `oxvault scan` with your chosen options, and optionally uploads SARIF results to the GitHub Security tab so findings appear as code scanning alerts on your repository.
 
 ---
 
@@ -76,7 +76,7 @@ jobs:
           target: ./my-mcp-server
 
           # Pin a specific oxvault release (default: latest)
-          version: '0.1.0'
+          version: '0.4.0'
 
           # Fail the job when findings reach this severity or above
           # Choices: critical | high | warning | info
@@ -102,7 +102,7 @@ jobs:
 | Input | Required | Default | Description |
 |---|---|---|---|
 | `target` | Yes | — | Path to the MCP server or directory to scan. |
-| `version` | No | `latest` | oxvault release version to install, e.g. `0.1.0`. Use `latest` to always fetch the newest release. |
+| `version` | No | `latest` | oxvault release version to install, e.g. `0.4.0`. Use `latest` to always fetch the newest release. |
 | `fail-on` | No | `critical` | Minimum severity that causes a non-zero exit code. One of `critical`, `high`, `warning`, `info`. |
 | `format` | No | `sarif` | Output format. One of `sarif`, `json`, `terminal`. SARIF upload requires `sarif`. |
 | `upload-sarif` | No | `true` | Upload SARIF results to the GitHub Security tab. Requires `security-events: write`. |
@@ -132,17 +132,17 @@ The action downloads a pre-built binary and supports:
 
 ## How It Works
 
-1. Resolves the requested `version` — queries the GitHub Releases API when `latest` is specified.
-2. Detects the runner OS and architecture.
-3. Downloads the matching `scanner_VERSION_OS_ARCH.tar.gz` archive from `https://github.com/oxvault/scanner/releases`.
-4. Extracts the `oxvault` binary and adds it to `$PATH`.
-5. Runs `oxvault scan <target>` with the provided inputs.
-6. When `format: sarif` and `upload-sarif: true`, uploads the SARIF file using `github/codeql-action/upload-sarif@v3`. This step runs with `if: always()` so results are uploaded even when the scan exits non-zero due to findings.
+1. Installs `oxvault` by running `curl -fsSL https://oxvault.dev/install.sh | sh`. When `version` is set (not `latest`), it is passed through as `OXVAULT_VERSION` so the install script pins that release.
+2. Verifies the install with `oxvault --version`.
+3. Runs `oxvault scan <target>` with the provided inputs. In `sarif` format the output is written to `$RUNNER_TEMP/oxvault-results.sarif`; the scan's exit code is captured rather than failing the step immediately.
+4. When `upload-sarif: true`, `format: sarif`, and a SARIF file was produced, uploads it using `github/codeql-action/upload-sarif@v3`. This upload step runs before the failure check, so results reach the Security tab even when the scan exits non-zero due to findings.
+5. A final step re-emits the captured exit code, failing the job when findings meet or exceed the `fail-on` threshold.
 
 ---
 
 ## Links
 
+- Website: [oxvault.dev](https://oxvault.dev)
+- Documentation: [oxvault.dev/docs](https://oxvault.dev/docs)
 - Scanner repository: [github.com/oxvault/scanner](https://github.com/oxvault/scanner)
 - Releases: [github.com/oxvault/scanner/releases](https://github.com/oxvault/scanner/releases)
-- Security findings documentation: [github.com/oxvault/scanner/blob/main/README.md](https://github.com/oxvault/scanner/blob/main/README.md)
